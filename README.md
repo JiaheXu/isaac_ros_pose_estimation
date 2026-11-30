@@ -1,5 +1,8 @@
 # Isaac ROS Pose Estimation
 
+For this branch's Ubuntu 22.04 / ROS 2 Humble server deployment, see
+[docker/README.md](docker/README.md).
+
 Deep learned, NVIDIA-accelerated 3D object pose estimation
 
 <div align="center"><a class="reference internal image-reference" href="https://media.githubusercontent.com/media/NVIDIA-ISAAC-ROS/.github/release-3.2/resources/isaac_ros_docs/repositories_and_packages/isaac_ros_pose_estimation/dope_objects.png/"><img alt="image" src="https://media.githubusercontent.com/media/NVIDIA-ISAAC-ROS/.github/release-3.2/resources/isaac_ros_docs/repositories_and_packages/isaac_ros_pose_estimation/dope_objects.png/" width="400px"/></a></div>

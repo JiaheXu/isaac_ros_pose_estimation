@@ -1,0 +1,67 @@
+# Ubuntu 22.04 / ROS 2 Humble development image from NVIDIA's release-3.2 line.
+# The pose-estimation source in this branch is pinned to 9caca619bcc9d637b3107e17c1a77132c9d7863b.
+ARG BASE_IMAGE=nvcr.io/nvidia/isaac/ros:x86_64-ros2_humble_f247dd1051869171c3fc53bb35f6b907@sha256:4d5867e0aca85cff10f82f091a62f4c2bfddc66f74e67da768ef8d17c9adf8aa
+FROM ${BASE_IMAGE}
+
+USER root
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+ARG DEBIAN_FRONTEND=noninteractive
+ARG TENSORRT_VERSION=10.9.0.34-1+cuda12.8
+ARG CUDA_ARCHITECTURES=120
+ARG BUILD_JOBS=8
+ARG UBUNTU_MIRROR=https://archive.ubuntu.com/ubuntu
+
+RUN source /etc/os-release && test "$VERSION_ID" = 22.04 && test "$ROS_DISTRO" = humble
+
+# Refresh the ROS signing key in the archived image. Blackwell requires a newer
+# GPU toolchain than the original Humble image's CUDA 12.6 / TensorRT 10.3.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    rm -f /etc/apt/sources.list.d/yarn.list /etc/apt/apt.conf.d/docker-clean \
+    && sed -i -e "s|http://archive.ubuntu.com/ubuntu|${UBUNTU_MIRROR}|g" \
+      -e "s|http://security.ubuntu.com/ubuntu|${UBUNTU_MIRROR}|g" /etc/apt/sources.list \
+    && printf 'Package: tensorrt* libnvinfer* libnvonnxparsers* python3-libnvinfer*\nPin: version %s\nPin-Priority: 1001\n' \
+      "${TENSORRT_VERSION}" > /etc/apt/preferences.d/tensorrt.pref \
+    && curl -fsSL --retry 3 https://raw.githubusercontent.com/ros/rosdistro/master/ros.key \
+      -o /usr/share/keyrings/ros-archive-keyring.gpg \
+    && apt-get update -o Acquire::Retries=3 \
+    && apt-cache policy libnvinfer10 libnvinfer-dev \
+    && apt-get install -y --no-install-recommends \
+      cuda-toolkit-12-8 \
+      tensorrt=${TENSORRT_VERSION} \
+      ros-humble-isaac-ros-foundationpose \
+      ros-humble-isaac-ros-dope \
+      ros-humble-isaac-ros-centerpose \
+      ros-humble-isaac-ros-pose-proc \
+      ros-humble-gxf-isaac-gems \
+      ros-humble-isaac-ros-common \
+      ros-humble-isaac-ros-examples \
+      ros-humble-ament-cmake-auto \
+      libassimp-dev libeigen3-dev libyaml-cpp-dev
+
+ENV CUDA_HOME=/usr/local/cuda-12.8
+ENV PATH=/usr/local/cuda-12.8/bin:/usr/src/tensorrt/bin:${PATH}
+ENV LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu:/usr/local/cuda-12.8/lib64:${LD_LIBRARY_PATH}
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
+ENV ISAAC_ROS_WS=/workspaces/isaac_ros-dev
+
+COPY . /opt/isaac_ros_ws/src/isaac_ros_pose_estimation
+WORKDIR /opt/isaac_ros_ws
+RUN grep -q '<version>3\.2\.' src/isaac_ros_pose_estimation/isaac_ros_foundationpose/package.xml \
+    && source /opt/ros/humble/setup.bash \
+    && MAKEFLAGS=-j${BUILD_JOBS} CMAKE_BUILD_PARALLEL_LEVEL=${BUILD_JOBS} colcon build --merge-install \
+      --parallel-workers 3 \
+      --base-paths src/isaac_ros_pose_estimation \
+      --allow-overriding isaac_ros_foundationpose isaac_ros_dope isaac_ros_centerpose \
+        isaac_ros_pose_proc gxf_isaac_foundationpose gxf_isaac_dope gxf_isaac_centerpose \
+      --cmake-args -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_CUDA_ARCHITECTURES=${CUDA_ARCHITECTURES} \
+        -DCMAKE_CUDA_COMPILER=/usr/local/cuda-12.8/bin/nvcc
+
+COPY docker/entrypoint.sh /usr/local/bin/isaac-humble-entrypoint
+RUN chmod +x /usr/local/bin/isaac-humble-entrypoint \
+    && nvcc -arch=sm_${CUDA_ARCHITECTURES} \
+      src/isaac_ros_pose_estimation/docker/gpu_smoke_test.cu -o /usr/local/bin/isaac-gpu-smoke-test
+WORKDIR /workspaces/isaac_ros-dev
+ENTRYPOINT ["/usr/local/bin/isaac-humble-entrypoint"]
+CMD ["sleep", "infinity"]
